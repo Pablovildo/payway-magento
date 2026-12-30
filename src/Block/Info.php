@@ -5,6 +5,7 @@ namespace Csfm\Payway\Block;
 
 use Csfm\Payway\Model\Config;
 use Csfm\Payway\Model\Payments;
+use Magento\Framework\App\Area;
 use Magento\Framework\DataObject;
 use Magento\Framework\View\Element\Template\Context;
 use Magento\Payment\Block\Info as BaseInfo;
@@ -20,6 +21,14 @@ class Info extends BaseInfo
     {
         parent::__construct($context, $data);
         $this->payments = $payments;
+    }
+
+    /** Los correos y los PDF piden el modo seguro. Si nadie lo define, solo el panel muestra todo. */
+    public function getIsSecureMode()
+    {
+        return $this->hasIsSecureMode()
+            ? parent::getIsSecureMode()
+            : $this->_appState->getAreaCode() !== Area::AREA_ADMINHTML;
     }
 
     protected function _prepareSpecificInformation($transport = null)

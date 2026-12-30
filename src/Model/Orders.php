@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Csfm\Payway\Model;
 
 use Magento\Framework\DB\TransactionFactory;
+use Magento\Framework\Event\ManagerInterface;
 use Magento\Framework\Lock\LockManagerInterface;
 use Magento\Sales\Model\Order;
 use Magento\Sales\Model\Order\Invoice;
@@ -11,15 +12,25 @@ use Magento\Sales\Model\OrderFactory;
 use Magento\Sales\Model\ResourceModel\Order as OrderResource;
 use Magento\Sales\Model\ResourceModel\Order\CollectionFactory;
 use Magento\Sales\Model\Service\InvoiceService;
+use Magento\SalesRule\Model\Coupon\UpdateCouponUsages;
 
 /**
  * Cambios automáticos en pedidos: confirmar pagos pendientes y aplicar la decisión de ClearSale.
  */
 class Orders
 {
+    /** Avisa que se confirmó un pago pendiente. ClearSale retiene el pedido en ese momento. */
+    public const EVENT_CONFIRMED = 'csfm_payway_confirmed';
+
     /** Los pagos sin confirmar se consultan seguido durante la primera hora; después, una vez por hora. */
     private const FAST_SECONDS = 3600;
     private const MAX_SECONDS = 3 * 86400;
+
+    /** Hasta cuándo se busca un pedido sin aviso, por si el cron estuvo detenido. */
+    private const NOTICE_SECONDS = 30 * 86400;
+
+    /** Espera máxima para aplicar una decisión si otro proceso usa el pedido. */
+    private const LOCK_SECONDS = 10;
 
     private OrderFactory $orderFactory;
     private OrderResource $orderResource;
@@ -27,6 +38,8 @@ class Orders
     private InvoiceService $invoices;
     private TransactionFactory $transactionFactory;
     private LockManagerInterface $locks;
+    private UpdateCouponUsages $coupons;
+    private ManagerInterface $events;
     private Log $log;
 
     public function __construct(
@@ -36,6 +49,8 @@ class Orders
         InvoiceService $invoices,
         TransactionFactory $transactionFactory,
         LockManagerInterface $locks,
+        UpdateCouponUsages $coupons,
+        ManagerInterface $events,
         Log $log
     ) {
         $this->orderFactory = $orderFactory;
@@ -44,6 +59,8 @@ class Orders
         $this->invoices = $invoices;
         $this->transactionFactory = $transactionFactory;
         $this->locks = $locks;
+        $this->coupons = $coupons;
+        $this->events = $events;
         $this->log = $log;
     }
 
@@ -51,18 +68,28 @@ class Orders
     public function confirmPending(): void
     {
         foreach ($this->pendingIds() as $orderId) {
-            $this->change((int)$orderId, function (Order $order): void {
+            $confirmed = null;
+            $this->change((int)$orderId, function (Order $order) use (&$confirmed): void {
                 $payment = $order->getPayment();
                 if ($order->getState() !== Order::STATE_PAYMENT_REVIEW
                     || $payment->getAdditionalInformation('state') !== Payments::PENDING
+                    || $payment->getAdditionalInformation('gave_up')
                 ) {
-                    return; // Alguien lo resolvió desde el panel.
+                    return; // Alguien lo resolvió desde el panel, o ya se avisó que hay que revisarlo.
                 }
                 $payment->update(true);
                 if ($payment->getIsTransactionApproved() || $payment->getIsTransactionDenied()) {
                     $this->orderResource->save($order);
+                    $this->returnCoupon($order);
+                    $confirmed = $payment->getIsTransactionApproved() ? $order : null;
+                } elseif (time() - (int)strtotime($order->getCreatedAt() . ' UTC') > self::MAX_SECONDS) {
+                    $this->giveUp((int)$order->getId());
                 }
             });
+            if ($confirmed) {
+                // Fuera del bloqueo: quien escucha puede tomar los suyos.
+                $this->events->dispatch(self::EVENT_CONFIRMED, ['order' => $confirmed]);
+            }
         }
     }
 
@@ -83,7 +110,33 @@ class Orders
                 $this->orderResource->save($fresh);
                 throw $e;
             }
-        });
+        }, self::LOCK_SECONDS);
+    }
+
+    /** Deja de consultar un pago y lo avisa una sola vez. */
+    private function giveUp(int $orderId): void
+    {
+        $order = $this->load($orderId);
+        $order->getPayment()->setAdditionalInformation('gave_up', true);
+        $order->addCommentToStatusHistory((string)__(
+            'Payway: el pago sigue sin confirmarse después de tres días y no se consultará más. '
+            . 'Revísalo en el panel de Payway y usa "Get Payment Update".'
+        ));
+        $this->orderResource->save($order);
+    }
+
+    /** Magento devuelve el uso del cupón solo cuando se cancela desde el panel. */
+    private function returnCoupon(Order $order): void
+    {
+        if ($order->getState() !== Order::STATE_CANCELED) {
+            return;
+        }
+        try {
+            $this->coupons->execute($order, false);
+        } catch (\Exception $e) {
+            // El pedido ya está cancelado: no se deshace por esto.
+            $this->log->error('del pedido ' . $order->getId(), 'cupón. ' . $e->getMessage());
+        }
     }
 
     private function invoice(Order $order): void
@@ -105,14 +158,18 @@ class Orders
         if ($order->canCancel()) {
             $order->cancel();
             $this->orderResource->save($order);
+            $this->returnCoupon($order);
         }
     }
 
     /** Un solo proceso por pedido, con los datos leídos después de tomar el bloqueo. */
-    private function change(int $orderId, callable $task): void
+    private function change(int $orderId, callable $task, int $wait = 0): void
     {
         $name = 'csfm_payway_' . $orderId;
-        if (!$this->locks->lock($name, 0)) {
+        if (!$this->locks->lock($name, $wait)) {
+            if ($wait) {
+                $this->log->error("del pedido $orderId", 'está en uso: la decisión de ClearSale no se aplicó.');
+            }
             return;
         }
         try {
@@ -142,8 +199,9 @@ class Orders
         $collection = $this->collectionFactory->create()
             ->addFieldToFilter('main_table.state', Order::STATE_PAYMENT_REVIEW)
             ->addFieldToFilter('main_table.created_at', [
-                'from' => gmdate('Y-m-d H:i:s', time() - ($isHourly ? self::MAX_SECONDS : self::FAST_SECONDS)),
+                'from' => gmdate('Y-m-d H:i:s', time() - ($isHourly ? self::NOTICE_SECONDS : self::FAST_SECONDS)),
             ])
+            ->setOrder('main_table.created_at', 'DESC')
             ->setPageSize(100);
         $collection->getSelect()->join(
             ['payment' => $collection->getTable('sales_order_payment')],

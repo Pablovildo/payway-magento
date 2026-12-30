@@ -2,7 +2,7 @@
 
 [Español](guia.es.md) · [English](guide.en.md) · **Português**
 
-Versão documentada: 0.1.0. Última atualização: 30 de dezembro de 2026.
+Versão documentada: 0.1.1. Última atualização: 30 de dezembro de 2026.
 
 ## 1. Resumo
 
@@ -38,9 +38,10 @@ O ajuste e a configuração da Payway deveriam coincidir. Se não coincidirem, o
 ### Proteção contra cobranças duplicadas
 
 - Cada tentativa leva uma referência única. Se a resposta da Payway se perde, o módulo procura o pagamento por essa referência em vez de cobrar outra vez.
-- Se não se sabe o que aconteceu, o pedido fica em "Payment Review" e é consultado a cada cinco minutos durante uma hora, e depois uma vez por hora durante três dias. Se após 20 minutos a Payway não conhece o pagamento, o pedido é cancelado.
+- Se não se sabe o que aconteceu, o pedido fica em "Payment Review" e é consultado a cada cinco minutos durante uma hora, e depois uma vez por hora durante três dias. Depois, um comentário avisa que é preciso verificá-lo à mão. Se após 20 minutos a Payway não conhece o pagamento, o pedido é cancelado.
 - Se a Payway cobrou mas o Magento não conseguiu salvar o pedido, a cobrança é devolvida automaticamente. Se não for possível na hora, a tarefa agendada faz isso.
 - Enquanto uma tentativa anterior do mesmo carrinho estiver em dúvida, não se cobra outra.
+- Antes de devolver, o módulo compara o saldo com a Payway. Se uma devolução anterior já foi feita mas o Magento não a salvou, apenas a registra. Se os valores não coincidem, não devolve nada e avisa.
 
 ## 3. Requisitos
 
@@ -49,7 +50,7 @@ O ajuste e a configuração da Payway deveriam coincidir. Se não coincidirem, o
 - Chave pública e chave privada da Payway para cada ambiente. São fornecidas por soporte@payway.com.ar.
 - O cron do Magento em funcionamento.
 - O checkout do Magento com o tema Luma ou um derivado.
-- Para a análise de fraude, o módulo da ClearSale 0.3.0 ou posterior.
+- Para a análise de fraude, o módulo da ClearSale 0.3.1 ou posterior.
 
 ## 4. Instalação
 
@@ -112,7 +113,7 @@ Cada plano é escrito como `parcelas=código:coeficiente`. O código e o coefici
 
 ## 6. Uso com a ClearSale
 
-1. Instale [o módulo da ClearSale](https://github.com/Pablovildo/clearsale-magento), versão 0.3.0 ou posterior. Ele reconhece este meio de pagamento sem configuração adicional.
+1. Instale [o módulo da ClearSale](https://github.com/Pablovildo/clearsale-magento), versão 0.3.1 ou posterior. Ele reconhece este meio de pagamento sem configuração adicional.
 2. Desative o modo passivo quando quiser que as decisões sejam aplicadas. No modo passivo, as autorizações são cobradas ou anuladas à mão.
 
 | Decisão | Pagamento autorizado | Pagamento já cobrado |
@@ -121,6 +122,8 @@ Cada plano é escrito como `parcelas=código:coeficiente`. O código e o coefici
 | Recusado | É anulado e o pedido é cancelado | O pedido fica retido. **Não é devolvido automaticamente** |
 
 Se a cobrança automática falhar, o pedido fica com um comentário e a fatura deve ser criada à mão.
+
+Se alguém liberar o pedido com **Unhold** antes da decisão, o módulo respeita essa mudança e **não cobra nem anula a autorização**. Um comentário avisa que isso deve ser feito à mão antes de enviar o pedido.
 
 ### Dados que a ClearSale recebe
 
@@ -149,7 +152,7 @@ Se a cobrança automática falhar, o pedido fica com um comentário e a fatura d
 | Verificar um pagamento sem confirmação | É automático; o pedido está em "Payment Review" |
 
 - "Refund Offline" registra a devolução no Magento, mas **não devolve o dinheiro**.
-- A cobrança é pelo total: não são aceitas faturas parciais com cobrança.
+- Uma autorização é cobrada por inteiro: se uma parte for faturada com cobrança, também pela API, o módulo recusa.
 - Se a Payway não confirmar uma devolução, verifique o pagamento no painel dela antes de repetir.
 - O bloco do pagamento no pedido mostra estado, ID, comprovante, parcelas e a data limite para cobrar.
 
@@ -173,7 +176,7 @@ Se a cobrança automática falhar, o pedido fica com um comentário e a fatura d
 | "El número no corresponde a la tarjeta elegida" (o número não corresponde ao cartão escolhido) | O cliente escolheu crédito com um cartão de débito, ou o contrário |
 | Recusa com `cybersource_error` | A conta tem Cybersource ativo: use o ajuste ou peça à Payway que o desative |
 | Pedidos parados em "Payment Review" | O cron do Magento não funciona ou a Payway não responde. Veja `var/log/payway.log` |
-| "El total cambió" (o total mudou) | O carrinho mudou em outra aba. O cliente deve recarregar a página |
+| "El total cambió" (o total mudou) | Outro módulo alterou o total depois do cálculo do acréscimo. Verifique a ordem dos totais |
 
 O módulo já permite os dois endereços da Payway na política CSP do Magento.
 
@@ -184,7 +187,8 @@ Testes de 30 de dezembro de 2026 com PHP 8.5 e o código do Magento Open Source 
 | Área | Estado |
 |---|---|
 | Compilação do Magento e arquivos XML | Correta |
-| Cobrança, fatura, acréscimo, autorização, anulação, devolução, respostas perdidas e decisão da ClearSale | 68 verificações com as classes do Magento e uma Payway simulada, sem banco de dados |
+| Cobrança, fatura, acréscimo, autorização, anulação, devolução, respostas perdidas e decisão da ClearSale | 80 verificações com as classes do Magento e uma Payway simulada, sem banco de dados |
+| Os dois módulos juntos: retenção, decisão, cobrança, anulação e falhas intermediárias | 69 verificações simuladas, feitas durante uma auditoria. Não estão no repositório |
 | Formulário no Chromium com os arquivos do checkout do Magento | Correto, com a loja e a Payway simuladas. O número e o código não chegam à loja |
 | Cobrança no ambiente de testes real da Payway | **Não testado com este módulo.** Usa as mesmas operações que o [Payway para WooCommerce](https://github.com/Pablovildo/payway-woocommerce), que foi testado lá |
 | Loja Adobe Commerce instalada: banco de dados, checkout completo, painel e cron | **Não testado** |
@@ -236,6 +240,7 @@ O acréscimo está em `csfm_payway_fee` e `base_csfm_payway_fee` do pedido, da f
 |---|---|
 | `csfm_payway_card_verified` | Emitido por este módulo com `quote_id` e `card`: titular e DNI confirmados pela Payway |
 | `csfm_clearsale_decision` | Este módulo o escuta. Recebe `order` e `is_approved` |
+| `csfm_payway_confirmed` | Emitido por este módulo com `order` quando um pagamento pendente é confirmado |
 
 Para completar o pagamento antes do envio, use um plugin do Magento sobre `Csfm\Payway\Model\Api::pay`.
 

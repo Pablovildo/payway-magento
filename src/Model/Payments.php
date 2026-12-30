@@ -90,6 +90,10 @@ class Payments
         if ($state !== self::AUTHORIZED) {
             throw new CommandException(__('Este pago no tiene una autorización para cobrar.'));
         }
+        if ($this->cents($amount) !== (int)$payment->getAdditionalInformation('cents')) {
+            // Payway captura una sola vez: el resto quedaría sin cobrar.
+            throw new CommandException(__('Payway cobra la autorización completa. Factura el pedido entero.'));
+        }
         try {
             $this->captureAuthorized($payment, $this->cents($amount));
         } catch (ApiException $e) {
@@ -130,22 +134,43 @@ class Payments
         if ($cents < 1 || $left < 0) {
             throw new CommandException(__('El importe a devolver no es válido.'));
         }
+        // Se compara con Payway: una devolución anterior pudo hacerse sin que la tienda la guardara.
+        $remaining = $this->remaining($payment);
+        if ($remaining === null) {
+            throw new CommandException(__('No se pudo consultar el pago en Payway. No se devolvió nada: vuelve a intentar.'));
+        }
+        if ($remaining === $left) {
+            $payment->getOrder()->addCommentToStatusHistory((string)__(
+                'Payway ya tenía hecha esta devolución: solo se registró, no se devolvió otra vez.'
+            ));
+        } elseif ($remaining === $left + $cents) {
+            $this->sendRefund($payment, $left === 0 && $refunded === 0 ? null : $cents, $left);
+        } else {
+            throw new CommandException(__(
+                'Lo devuelto en Payway no coincide con el pedido. Revisa el pago en el panel de Payway. No se devolvió nada.'
+            ));
+        }
+        $payment->setAdditionalInformation('refunded_cents', $refunded + $cents);
+        $payment->setIsTransactionClosed(true)->setShouldCloseParentTransaction($left === 0);
+    }
+
+    /** @throws CommandException */
+    private function sendRefund(Payment $payment, ?int $cents, int $left): void
+    {
         [$mode, $storeId, $id] = $this->identity($payment);
         try {
-            $this->api->refund($mode, $storeId, $id, $left === 0 && $refunded === 0 ? null : $cents);
+            $this->api->refund($mode, $storeId, $id, $cents);
         } catch (ApiException $e) {
             $this->log->error($this->reference($payment), 'devolución. ' . $e->getMessage());
             if (!$e->isUncertain()) {
                 throw new CommandException(__('Payway no aceptó la devolución. %1', $e->getMessage()));
             }
-            if (!$this->isRefunded($mode, $storeId, $id, $left)) {
+            if ($this->remaining($payment) !== $left) {
                 throw new CommandException(__(
                     'Payway no confirmó la devolución. Revisa el pago en el panel de Payway antes de repetirla.'
                 ));
             }
         }
-        $payment->setAdditionalInformation('refunded_cents', $refunded + $cents);
-        $payment->setIsTransactionClosed(true)->setShouldCloseParentTransaction($left === 0);
     }
 
     /** Averigua qué pasó con un pago sin confirmar. Magento actúa según las marcas que deja en el pago. */
@@ -164,9 +189,7 @@ class Payments
             return;
         }
         if (!$result) {
-            // La fecha de la base está en UTC.
-            $age = time() - (int)strtotime($payment->getOrder()->getCreatedAt() . ' UTC');
-            if ($age >= self::NOT_FOUND_SECONDS) {
+            if (time() - $this->startedAt($payment) >= self::NOT_FOUND_SECONDS) {
                 $this->deny($payment, (string)__('Payway: el pago no existe, no se cobró.'));
             }
             return;
@@ -390,11 +413,15 @@ class Payments
         }
     }
 
-    private function isRefunded(string $mode, int $storeId, string $id, int $left): bool
+    /** Centavos que quedan sin devolver en Payway, o null si no se sabe. */
+    private function remaining(Payment $payment): ?int
     {
-        // Payway informa en el pago el importe que queda sin devolver.
-        $current = $this->current($mode, $storeId, $id);
-        return isset($current['amount']) && (int)$current['amount'] === $left;
+        $current = $this->current(...$this->identity($payment));
+        $status = $current['status'] ?? '';
+        if (in_array($status, ['annulled', 'refunded'], true)) {
+            return 0; // Tras una devolución total, Payway deja el importe original.
+        }
+        return isset($current['amount']) ? (int)$current['amount'] : null;
     }
 
     /** Estado actual en Payway, o vacío si no responde. */
@@ -421,7 +448,7 @@ class Payments
             'payment_id' => (string)$result['id'],
             'ticket' => $this->plain($details['ticket'] ?? ''),
             'authorization' => $this->plain($details['card_authorization_code'] ?? ''),
-            'authorized_at' => time(),
+            'authorized_at' => $this->startedAt($payment),
             'refunded_cents' => 0,
         ];
         foreach ($values as $key => $value) {
@@ -436,6 +463,13 @@ class Payments
             'ticket' => $values['ticket'],
             'authorization' => $values['authorization'],
         ]));
+    }
+
+    /** El plazo corre desde la compra, aunque Payway la confirme días después. */
+    private function startedAt(Payment $payment): int
+    {
+        $created = $payment->getOrder()->getCreatedAt(); // Vacío durante la compra. Está en UTC.
+        return $created ? (int)strtotime($created . ' UTC') : time();
     }
 
     /** Reemplaza lo que informó el navegador por lo que registró Payway. */

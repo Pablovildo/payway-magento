@@ -123,8 +123,9 @@ class FakeCurl extends Curl
         if (!in_array($payment['status'], ['approved', 'pre_approved'], true)) {
             return [400, ['validation_errors' => [['code' => 'invalid_status', 'param' => 'status']]]];
         }
-        $payment['amount'] -= $body['amount'] ?? $payment['amount'];
-        if ($payment['amount'] === 0) {
+        // Como la API real: sin importe anula y deja el importe original; con importe, lo resta.
+        $payment['amount'] -= $body['amount'] ?? 0;
+        if (!isset($body['amount']) || $payment['amount'] === 0) {
             $payment['status'] = $payment['status'] === 'approved' ? 'refunded' : 'annulled';
         }
         return [201, ['id' => 1, 'status' => 'approved']];
@@ -418,6 +419,30 @@ class TestOrderFactory extends OrderFactory
     public function create(array $data = []) { return $GLOBALS['om']->create(TestOrder::class); }
 }
 
+class RecordedCoupons extends \Magento\SalesRule\Model\Coupon\UpdateCouponUsages
+{
+    public static array $returned = [];
+    public function __construct() {}
+    public function execute(\Magento\Sales\Api\Data\OrderInterface $subject, bool $increment): \Magento\Sales\Api\Data\OrderInterface
+    {
+        self::$returned[] = [(int)$subject->getId(), $increment];
+        return $subject;
+    }
+}
+
+/** Bloque del pago sin plantilla. */
+class TestInfo extends \Csfm\Payway\Block\Info
+{
+    public function __construct()
+    {
+        global $om;
+        $this->_appState = $om->get(\Magento\Framework\App\State::class);
+        $this->_storeManager = $om->get(\Magento\Store\Model\StoreManagerInterface::class);
+        (new ReflectionProperty(\Csfm\Payway\Block\Info::class, 'payments'))->setValue($this, $om->get(\Csfm\Payway\Model\Payments::class));
+    }
+    public function formatDate($date = null, $format = 3, $showTime = false, $timezone = null) { return $date; }
+}
+
 /** Pedidos en "Payment Review", sin base de datos. */
 class PendingFactory extends \Magento\Sales\Model\ResourceModel\Order\CollectionFactory
 {
@@ -427,6 +452,7 @@ class PendingFactory extends \Magento\Sales\Model\ResourceModel\Order\Collection
         return new class {
             private array $filters = [];
             public function addFieldToFilter($field, $condition) { $this->filters[$field] = $condition; return $this; }
+            public function setOrder($field, $direction) { return $this; }
             public function setPageSize($size) { return $this; }
             public function getTable($name) { return $name; }
             public function getSelect() { return (new MemoryConnection())->select(); }
@@ -522,6 +548,7 @@ $om->configure(['preferences' => [
     \Magento\Checkout\Model\Session::class => NoCheckoutSession::class,
     \Magento\LoginAsCustomerApi\Api\GetLoggedAsCustomerAdminIdInterface::class => NoLoginAsCustomer::class,
     LockManagerInterface::class => MemoryLocks::class,
+    \Magento\SalesRule\Model\Coupon\UpdateCouponUsages::class => RecordedCoupons::class,
     \Magento\Framework\Encryption\EncryptorInterface::class => PlainEncryptor::class,
     \Magento\Store\Model\StoreManagerInterface::class => OneStore::class,
     \Magento\Framework\Event\ManagerInterface::class => RecordedEvents::class,
@@ -748,6 +775,24 @@ check('el pago no aparece todavía: espera', fresh($order)->getState(), 'payment
 fresh($order)->setCreatedAt(gmdate('Y-m-d H:i:s', time() - 1300));
 $om->get(Orders::class)->confirmPending();
 check('no existe después de 20 minutos: se cancela', [fresh($order)->getState(), str_contains(notes(fresh($order)), 'no se cobró')], ['canceled', true]);
+check('y se devuelve el uso del cupón', end(RecordedCoupons::$returned), [(int)$order->getId(), false]);
+reset_world(['payment_action' => 'authorize']);
+World::$twoSteps = true;
+World::$faults = ['pay' => ['lost'], 'query' => ['down', 'down']];
+$order = buy(cart());
+fresh($order)->setCreatedAt(gmdate('Y-m-d H:i:s', time() - 2 * 86400));
+World::$events = [];
+$om->get(Orders::class)->confirmPending();
+$limit = $om->get(\Csfm\Payway\Model\Payments::class)->captureLimit(fresh($order)->getPayment());
+check('confirmado tarde: el plazo corre desde la compra', (int)round(($limit - time()) / 86400), 13);
+check('avisa la confirmación con el pedido guardado', array_map(static fn($e) => $e[1]['order']->getState(), array_values(array_filter(World::$events, static fn($e) => $e[0] === Orders::EVENT_CONFIRMED))), ['processing']);
+reset_world();
+World::$faults = ['pay' => ['lost'], 'query' => ['down', 'down', 'down', 'down', 'down']];
+$order = buy(cart());
+fresh($order)->setCreatedAt(gmdate('Y-m-d H:i:s', time() - 3 * 86400 - 60));
+$om->get(Orders::class)->confirmPending();
+$om->get(Orders::class)->confirmPending();
+check('tres días sin respuesta: avisa una vez y deja de consultar', [fresh($order)->getState(), substr_count(notes(fresh($order)), 'Get Payment Update'), count(World::$faults['query'])], ['payment_review', 1, 2]);
 
 echo "Compras que no terminan\n";
 reset_world();
@@ -798,7 +843,9 @@ check('un rechazo posterior no devuelve lo cobrado', [charged(), fresh($order)->
 
 $order = buy(cart());
 $order->setHoldBeforeState('processing')->setHoldBeforeStatus('processing')->setState('holded')->setStatus('csfm_rejected');
+RecordedCoupons::$returned = [];
 $decide($order, false);
+check('ClearSale rechaza: devuelve el uso del cupón', RecordedCoupons::$returned, [[(int)$order->getId(), false]]);
 check('ClearSale rechaza: se anula y se cancela', [fresh($order)->getState(), info(fresh($order), 'state'), World::$payments['9001']['status']], ['canceled', 'voided', 'annulled']);
 
 $order = buy(cart());
@@ -809,12 +856,22 @@ World::$faults['capture'] = ['lost'];
 $decide($order, true);
 check('respuesta perdida al cobrar: se comprueba', [info(fresh($order), 'state'), World::$payments['9002']['status']], ['captured', 'approved']);
 
+$order = buy(cart());
+check('factura parcial: no cobra una parte', [failure(fn() => $order->getPayment()->getMethodInstance()->capture($order->getPayment(), 6050.0)), info($order, 'state'), World::$payments['9003']['status']], ['Payway cobra la autorización completa. Factura el pedido entero.', 'authorized', 'pre_approved']);
+$block = static function (?bool $isSecure = null) use ($order): array {
+    $info = (new TestInfo())->setInfo($order->getPayment());
+    return array_keys(($isSecure === null ? $info : $info->setIsSecureMode($isSecure))->getSpecificInformation());
+};
+$inAdmin = static fn(callable $task) => $om->get(\Magento\Framework\App\State::class)->emulateAreaCode('adminhtml', $task);
+check('el panel muestra el detalle del pago', $inAdmin($block), ['Tarjeta', 'Cuotas', 'Estado en Payway', 'Cobrar antes del', 'ID en Payway', 'Referencia', 'BIN', 'Cupón', 'Autorización', 'Ambiente']);
+check('el cliente y los correos solo ven tarjeta y cuotas', [$block(), $inAdmin(fn() => $block(true))], [['Tarjeta', 'Cuotas'], ['Tarjeta', 'Cuotas']]);
+
 World::$config['clearsale_capture'] = '0';
 $order = buy(cart());
 $decide($order, true);
 check('opción apagada: no cobra', info(fresh($order), 'state'), 'authorized');
 $order->cancel();
-check('cancelar desde el panel anula', [$order->getState(), World::$payments['9003']['status']], ['canceled', 'annulled']);
+check('cancelar desde el panel anula', [$order->getState(), World::$payments['9004']['status']], ['canceled', 'annulled']);
 $order = buy(cart());
 World::$faults['refund'] = [[400, []], [400, []]];
 check('si no se puede anular, el pedido no se cancela', [str_contains(failure(fn() => $order->cancel()), 'no pudo anular'), $order->getState()], [true, 'processing']);
@@ -846,6 +903,19 @@ refund($order, 6050.0, false);
 check('respuesta perdida pero devuelto: se comprueba', [info($order, 'refunded_cents'), charged()], [605000, 605000]);
 World::$faults['refund'] = ['down'];
 check('sin confirmar: avisa y no lo da por hecho', [str_contains(failure(fn() => refund($order, 6050.0, true)), 'panel de Payway'), info($order, 'refunded_cents')], [true, 605000]);
+$order = buy(cart());
+World::$faults['refund'] = ['lost'];
+refund($order, 12100.0, true);
+check('devolución total con respuesta perdida: se comprueba por el estado', [info($order, 'refunded_cents'), World::$payments['9001']['status']], [1210000, 'refunded']);
+$order = buy(cart());
+$before = charged();
+World::$payments['9002']['amount'] -= 300000; // Payway devolvió, pero Magento no llegó a guardarlo.
+refund($order, 3000.0, false);
+check('devolución repetida: se registra sin devolver de nuevo', [info($order, 'refunded_cents'), $before - charged(), str_contains(notes($order), 'solo se registró')], [300000, 300000, true]);
+World::$payments['9002']['amount'] -= 12345;
+check('Payway y el pedido no coinciden: no devuelve', [str_contains(failure(fn() => refund($order, 3000.0, false)), 'no coincide'), World::$payments['9002']['amount']], [true, 897655]);
+World::$faults['query'] = ['down'];
+check('Payway no responde antes de devolver: no devuelve', [str_contains(failure(fn() => refund($order, 3000.0, false)), 'No se devolvió nada'), World::$payments['9002']['amount']], [true, 897655]);
 
 echo "Cuándo se ofrece\n";
 $available = static function (string $code = 'csfm_payway', string $currency = 'ARS'): bool {

@@ -2,7 +2,7 @@
 
 [Español](guia.es.md) · **English** · [Português](guia.pt-BR.md)
 
-Documented version: 0.1.0. Last updated: December 30, 2026.
+Documented version: 0.1.1. Last updated: December 30, 2026.
 
 ## 1. Summary
 
@@ -38,9 +38,10 @@ The setting and the Payway configuration should match. If they do not, the modul
 ### Protection against double charges
 
 - Each attempt carries a unique reference. If the Payway answer is lost, the module looks the payment up by that reference instead of charging again.
-- If the outcome is unknown, the order stays in "Payment Review" and is checked every five minutes for an hour, then once an hour for three days. If Payway does not know the payment after 20 minutes, the order is canceled.
+- If the outcome is unknown, the order stays in "Payment Review" and is checked every five minutes for an hour, then once an hour for three days. After that, a comment says it must be checked by hand. If Payway does not know the payment after 20 minutes, the order is canceled.
 - If Payway charged but Magento could not save the order, the charge is refunded automatically. If that is not possible right away, the scheduled task does it.
 - While an earlier attempt from the same cart is in doubt, no new charge is made.
+- Before refunding, the module compares the balance with Payway. If an earlier refund was made but Magento did not save it, the module only records it. If the amounts do not match, it refunds nothing and says so.
 
 ## 3. Requirements
 
@@ -49,7 +50,7 @@ The setting and the Payway configuration should match. If they do not, the modul
 - A Payway public key and private key for each environment. soporte@payway.com.ar provides them.
 - A working Magento cron.
 - The Magento checkout with the Luma theme or one derived from it.
-- For fraud analysis, version 0.3.0 or later of the ClearSale module.
+- For fraud analysis, version 0.3.1 or later of the ClearSale module.
 
 ## 4. Installation
 
@@ -112,7 +113,7 @@ Each plan is written as `installments=code:rate`. The code and the rate are opti
 
 ## 6. Use with ClearSale
 
-1. Install [the ClearSale module](https://github.com/Pablovildo/clearsale-magento), version 0.3.0 or later. It recognizes this payment method with no extra configuration.
+1. Install [the ClearSale module](https://github.com/Pablovildo/clearsale-magento), version 0.3.1 or later. It recognizes this payment method with no extra configuration.
 2. Turn off its passive mode when you want decisions to be applied. In passive mode, authorizations are charged or voided by hand.
 
 | Decision | Authorized payment | Payment already charged |
@@ -121,6 +122,8 @@ Each plan is written as `installments=code:rate`. The code and the rate are opti
 | Rejected | The authorization is voided and the order is canceled | The order stays on hold. **It is not refunded automatically** |
 
 If the automatic charge fails, the order gets a comment and the invoice has to be created by hand.
+
+If someone releases the order with **Unhold** before the decision, the module respects that change and **does not charge or void the authorization**. A comment says it must be done by hand before shipping the order.
 
 ### Data that ClearSale receives
 
@@ -149,7 +152,7 @@ If the automatic charge fails, the order gets a comment and the invoice has to b
 | Check an unconfirmed payment | Automatic; the order is in "Payment Review" |
 
 - "Refund Offline" records the refund in Magento but **does not return the money**.
-- The charge is for the full amount: partial invoices with a charge are not supported.
+- An authorization is charged in full: if part of the order is invoiced with a charge, including through the API, the module refuses it.
 - If Payway does not confirm a refund, check the payment in its panel before repeating it.
 - The payment block in the order shows the status, ID, receipt number, installments and the deadline to charge.
 
@@ -173,7 +176,7 @@ If the automatic charge fails, the order gets a comment and the invoice has to b
 | "El número no corresponde a la tarjeta elegida" (the number does not match the chosen card) | The customer chose credit with a debit card, or the other way round |
 | Declined with `cybersource_error` | The merchant account has Cybersource enabled: use the setting or ask Payway to turn it off |
 | Orders stuck in "Payment Review" | The Magento cron is not running or Payway does not answer. Check `var/log/payway.log` |
-| "El total cambió" (the total changed) | The cart changed in another tab. The customer should reload the page |
+| "El total cambió" (the total changed) | Another module changed the total after the surcharge was calculated. Check the order of the totals |
 
 The module already allows both Payway addresses in the Magento CSP policy.
 
@@ -184,7 +187,8 @@ Tests from December 30, 2026, with PHP 8.5 and the Magento Open Source 2.4.9 cod
 | Area | Status |
 |---|---|
 | Magento compilation and XML files | Correct |
-| Charge, invoice, surcharge, authorization, void, refund, lost answers and ClearSale decision | 68 checks with the Magento classes and a simulated Payway, without a database |
+| Charge, invoice, surcharge, authorization, void, refund, lost answers and ClearSale decision | 80 checks with the Magento classes and a simulated Payway, without a database |
+| Both modules together: hold, decision, charge, void and failures in between | 69 simulated checks, made during an audit. They are not in the repository |
 | Form in Chromium with the Magento checkout files | Correct, with a simulated store and Payway. The number and code do not reach the store |
 | Charge in the real Payway test environment | **Not tested with this module.** It uses the same operations as [Payway for WooCommerce](https://github.com/Pablovildo/payway-woocommerce), which was tested there |
 | Installed Adobe Commerce store: database, full checkout, admin and cron | **Not tested** |
@@ -236,6 +240,7 @@ The surcharge is in `csfm_payway_fee` and `base_csfm_payway_fee` on the order, i
 |---|---|
 | `csfm_payway_card_verified` | Dispatched by this module with `quote_id` and `card`: cardholder and DNI confirmed by Payway |
 | `csfm_clearsale_decision` | This module listens to it. It receives `order` and `is_approved` |
+| `csfm_payway_confirmed` | Dispatched by this module with `order` when a pending payment is confirmed |
 
 To complete the payment before it is sent, use a Magento plugin on `Csfm\Payway\Model\Api::pay`.
 
