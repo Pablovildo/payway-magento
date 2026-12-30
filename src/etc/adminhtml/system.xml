@@ -1,0 +1,68 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Config:etc/system_file.xsd">
+    <system>
+        <section id="payment">
+            <group id="csfm_payway" translate="label comment" type="text" sortOrder="50" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Payway Argentina</label>
+                <comment>Tarjetas de crédito, débito y prepagas. El número y el código de seguridad van del navegador a Payway: no pasan por la tienda.</comment>
+                <field id="active" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Activar</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                </field>
+                <field id="title" translate="label comment" type="text" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Título</label>
+                    <validate>required-entry</validate>
+                </field>
+                <field id="environment" translate="label comment" type="select" sortOrder="30" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Ambiente</label>
+                    <source_model>Csfm\Payway\Model\Config\Source\Environment</source_model>
+                    <comment><![CDATA[En pruebas no se cobra dinero.]]></comment>
+                </field>
+                <field id="public_key_test" translate="label comment" type="text" sortOrder="40" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Clave pública de pruebas</label>
+                </field>
+                <field id="private_key_test" translate="label comment" type="obscure" sortOrder="50" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Clave privada de pruebas</label>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                </field>
+                <field id="public_key_live" translate="label comment" type="text" sortOrder="60" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Clave pública de producción</label>
+                </field>
+                <field id="private_key_live" translate="label comment" type="obscure" sortOrder="70" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Clave privada de producción</label>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                </field>
+                <field id="payment_action" translate="label comment" type="select" sortOrder="80" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Cuándo cobrar</label>
+                    <source_model>Csfm\Payway\Model\Config\Source\PaymentAction</source_model>
+                    <comment><![CDATA[Cobrar después solo funciona si Payway configuró tu comercio en dos pasos. La autorización vence a los 15 días.]]></comment>
+                </field>
+                <field id="clearsale_capture" translate="label comment" type="select" sortOrder="90" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Cobrar o anular según ClearSale</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <comment><![CDATA[Con autorizaciones: cobra cuando ClearSale aprueba y anula cuando rechaza. Necesita el módulo de ClearSale fuera del modo pasivo.]]></comment>
+                </field>
+                <field id="cards" translate="label comment" type="text" sortOrder="100" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Tarjetas y cuotas</label>
+                    <frontend_model>Csfm\Payway\Block\Adminhtml\System\Cards</frontend_model>
+                    <backend_model>Csfm\Payway\Model\Config\Backend\Cards</backend_model>
+                    <comment><![CDATA[Solo las tarjetas que Payway habilitó. Ejemplo: <strong>1, 3, 6:1.15</strong> ofrece 1 y 3 cuotas sin recargo, y 6 con 15 % de recargo. Si Payway te dio un código para un plan, va después de las cuotas: <strong>3=13</strong> muestra 3 cuotas y envía el código 13.]]></comment>
+                </field>
+                <field id="establishment_name" translate="label comment" type="text" sortOrder="110" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Nombre en el resumen</label>
+                    <validate>validate-length maximum-length-25</validate>
+                    <comment><![CDATA[Opcional, hasta 25 caracteres. Lo ve el cliente en el resumen de su tarjeta.]]></comment>
+                </field>
+                <field id="skip_cybersource" translate="label comment" type="select" sortOrder="120" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>No usar Cybersource</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <comment><![CDATA[Solo si los pagos se rechazan con «cybersource_error».]]></comment>
+                </field>
+                <field id="sort_order" translate="label comment" type="text" sortOrder="130" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Orden</label>
+                    <validate>validate-number</validate>
+                </field>
+            </group>
+        </section>
+    </system>
+</config>

@@ -1,0 +1,43 @@
+{
+    "csfm_payway_attempt": {
+        "column": {
+            "reference": true,
+            "quote_id": true,
+            "increment_id": true,
+            "store_id": true,
+            "mode": true,
+            "created": true
+        },
+        "index": {
+            "CSFM_PAYWAY_ATTEMPT_QUOTE_ID": true,
+            "CSFM_PAYWAY_ATTEMPT_CREATED": true
+        },
+        "constraint": {
+            "PRIMARY": true
+        }
+    },
+    "quote_address": {
+        "column": {
+            "csfm_payway_fee": true,
+            "base_csfm_payway_fee": true
+        }
+    },
+    "sales_order": {
+        "column": {
+            "csfm_payway_fee": true,
+            "base_csfm_payway_fee": true
+        }
+    },
+    "sales_invoice": {
+        "column": {
+            "csfm_payway_fee": true,
+            "base_csfm_payway_fee": true
+        }
+    },
+    "sales_creditmemo": {
+        "column": {
+            "csfm_payway_fee": true,
+            "base_csfm_payway_fee": true
+        }
+    }
+}

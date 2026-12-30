@@ -1,0 +1,96 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
+    <!-- Medio de pago -->
+    <virtualType name="CsfmPaywayFacade" type="Magento\Payment\Model\Method\Adapter">
+        <arguments>
+            <argument name="code" xsi:type="const">Csfm\Payway\Model\Config::CODE</argument>
+            <argument name="formBlockType" xsi:type="string">Magento\Payment\Block\Form</argument>
+            <argument name="infoBlockType" xsi:type="string">Csfm\Payway\Block\Info</argument>
+            <argument name="valueHandlerPool" xsi:type="object">CsfmPaywayValueHandlerPool</argument>
+            <argument name="commandPool" xsi:type="object">CsfmPaywayCommandPool</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="CsfmPaywayGatewayConfig" type="Magento\Payment\Gateway\Config\Config">
+        <arguments>
+            <argument name="methodCode" xsi:type="const">Csfm\Payway\Model\Config::CODE</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="CsfmPaywayValueHandler" type="Magento\Payment\Gateway\Config\ConfigValueHandler">
+        <arguments>
+            <argument name="configInterface" xsi:type="object">CsfmPaywayGatewayConfig</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="CsfmPaywayValueHandlerPool" type="Magento\Payment\Gateway\Config\ValueHandlerPool">
+        <arguments>
+            <argument name="handlers" xsi:type="array">
+                <item name="default" xsi:type="string">CsfmPaywayValueHandler</item>
+            </argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="CsfmPaywayCommandPool" type="Magento\Payment\Gateway\Command\CommandPool">
+        <arguments>
+            <argument name="commands" xsi:type="array">
+                <item name="authorize" xsi:type="string">CsfmPaywayAuthorize</item>
+                <item name="capture" xsi:type="string">CsfmPaywayCapture</item>
+                <item name="void" xsi:type="string">CsfmPaywayVoid</item>
+                <item name="cancel" xsi:type="string">CsfmPaywayVoid</item>
+                <item name="refund" xsi:type="string">CsfmPaywayRefund</item>
+                <item name="fetch_transaction_information" xsi:type="string">CsfmPaywayFetch</item>
+            </argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="CsfmPaywayAuthorize" type="Csfm\Payway\Gateway\Command">
+        <arguments><argument name="operation" xsi:type="string">authorize</argument></arguments>
+    </virtualType>
+    <virtualType name="CsfmPaywayCapture" type="Csfm\Payway\Gateway\Command">
+        <arguments><argument name="operation" xsi:type="string">capture</argument></arguments>
+    </virtualType>
+    <virtualType name="CsfmPaywayVoid" type="Csfm\Payway\Gateway\Command">
+        <arguments><argument name="operation" xsi:type="string">void</argument></arguments>
+    </virtualType>
+    <virtualType name="CsfmPaywayRefund" type="Csfm\Payway\Gateway\Command">
+        <arguments><argument name="operation" xsi:type="string">refund</argument></arguments>
+    </virtualType>
+    <virtualType name="CsfmPaywayFetch" type="Csfm\Payway\Gateway\Command">
+        <arguments><argument name="operation" xsi:type="string">fetch</argument></arguments>
+    </virtualType>
+
+    <type name="Magento\Sales\Block\Order\Totals">
+        <plugin name="csfm_payway_fee" type="Csfm\Payway\Plugin\ShowFee"/>
+    </type>
+
+    <!-- Registro propio -->
+    <virtualType name="CsfmPaywayLogHandler" type="Magento\Framework\Logger\Handler\Base">
+        <arguments>
+            <argument name="fileName" xsi:type="string">/var/log/payway.log</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="CsfmPaywayMonolog" type="Magento\Framework\Logger\Monolog">
+        <arguments>
+            <argument name="name" xsi:type="string">payway</argument>
+            <argument name="handlers" xsi:type="array">
+                <item name="system" xsi:type="object">CsfmPaywayLogHandler</item>
+            </argument>
+        </arguments>
+    </virtualType>
+    <type name="Csfm\Payway\Model\Log">
+        <arguments>
+            <argument name="logger" xsi:type="object">CsfmPaywayMonolog</argument>
+        </arguments>
+    </type>
+
+    <!-- Las claves y el ambiente no se exportan a archivos compartidos -->
+    <type name="Magento\Config\Model\Config\TypePool">
+        <arguments>
+            <argument name="sensitive" xsi:type="array">
+                <item name="payment/csfm_payway/private_key_test" xsi:type="string">1</item>
+                <item name="payment/csfm_payway/private_key_live" xsi:type="string">1</item>
+            </argument>
+            <argument name="environment" xsi:type="array">
+                <item name="payment/csfm_payway/environment" xsi:type="string">1</item>
+                <item name="payment/csfm_payway/public_key_test" xsi:type="string">1</item>
+                <item name="payment/csfm_payway/public_key_live" xsi:type="string">1</item>
+            </argument>
+        </arguments>
+    </type>
+</config>

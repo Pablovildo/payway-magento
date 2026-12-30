@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:Event/etc/events.xsd">
+    <event name="payment_method_assign_data_csfm_payway">
+        <observer name="csfm_payway_assign" instance="Csfm\Payway\Observer\AssignData"/>
+    </event>
+    <event name="payment_method_is_active">
+        <observer name="csfm_payway_available" instance="Csfm\Payway\Observer\IsAvailable"/>
+    </event>
+    <event name="sales_model_service_quote_submit_before">
+        <observer name="csfm_payway_fee" instance="Csfm\Payway\Observer\CopyFee"/>
+    </event>
+    <event name="sales_model_service_quote_submit_failure">
+        <observer name="csfm_payway_failed" instance="Csfm\Payway\Observer\PurchaseFailed"/>
+    </event>
+    <!-- Lo emite el módulo Csfm_ClearSale -->
+    <event name="csfm_clearsale_decision">
+        <observer name="csfm_payway_decision" instance="Csfm\Payway\Observer\ClearSaleDecision"/>
+    </event>
+</config>

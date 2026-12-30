@@ -1,0 +1,40 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Store:etc/config.xsd">
+    <default>
+        <payment>
+            <csfm_payway>
+                <model>CsfmPaywayFacade</model>
+                <active>0</active>
+                <title>Tarjeta de crédito o débito</title>
+                <environment>test</environment>
+                <private_key_test backend_model="Magento\Config\Model\Config\Backend\Encrypted"/>
+                <private_key_live backend_model="Magento\Config\Model\Config\Backend\Encrypted"/>
+                <payment_action>authorize_capture</payment_action>
+                <order_status>processing</order_status>
+                <cards>{"visa":{"card":"1","plans":"1"},"visa_debito":{"card":"31","plans":"1"},"mastercard":{"card":"104","plans":"1"},"mastercard_debito":{"card":"105","plans":"1"}}</cards>
+                <clearsale_capture>1</clearsale_capture>
+                <skip_cybersource>0</skip_cybersource>
+                <currency>ARS</currency>
+                <group>online</group>
+                <is_gateway>1</is_gateway>
+                <can_use_checkout>1</can_use_checkout>
+                <can_use_internal>0</can_use_internal>
+                <can_authorize>1</can_authorize>
+                <can_capture>1</can_capture>
+                <can_capture_partial>0</can_capture_partial>
+                <can_void>1</can_void>
+                <can_cancel>1</can_cancel>
+                <can_refund>1</can_refund>
+                <can_refund_partial_per_invoice>1</can_refund_partial_per_invoice>
+                <can_fetch_transaction_info>1</can_fetch_transaction_info>
+                <can_fetch_transaction_information>1</can_fetch_transaction_information>
+                <can_review_payment>0</can_review_payment>
+            </csfm_payway>
+        </payment>
+        <sales>
+            <totals_sort>
+                <csfm_payway_fee>95</csfm_payway_fee>
+            </totals_sort>
+        </sales>
+    </default>
+</config>

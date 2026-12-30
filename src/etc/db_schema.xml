@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<schema xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:Setup/Declaration/Schema/etc/schema.xsd">
+    <table name="csfm_payway_attempt" resource="default" engine="innodb" comment="Cobros en curso de Payway">
+        <column xsi:type="varchar" name="reference" nullable="false" length="40" comment="Referencia enviada a Payway"/>
+        <column xsi:type="int" name="quote_id" unsigned="true" nullable="false" comment="Carrito"/>
+        <column xsi:type="varchar" name="increment_id" nullable="false" length="50" comment="Número de pedido"/>
+        <column xsi:type="smallint" name="store_id" unsigned="true" nullable="false" comment="Tienda"/>
+        <column xsi:type="varchar" name="mode" nullable="false" length="4" comment="Ambiente"/>
+        <column xsi:type="int" name="created" unsigned="true" nullable="false" comment="Inicio, en segundos Unix"/>
+        <constraint xsi:type="primary" referenceId="PRIMARY">
+            <column name="reference"/>
+        </constraint>
+        <index referenceId="CSFM_PAYWAY_ATTEMPT_QUOTE_ID" indexType="btree">
+            <column name="quote_id"/>
+        </index>
+        <index referenceId="CSFM_PAYWAY_ATTEMPT_CREATED" indexType="btree">
+            <column name="created"/>
+        </index>
+    </table>
+    <table name="quote_address" resource="checkout">
+        <column xsi:type="decimal" name="csfm_payway_fee" scale="4" precision="20" unsigned="false" nullable="true" comment="Recargo de Payway"/>
+        <column xsi:type="decimal" name="base_csfm_payway_fee" scale="4" precision="20" unsigned="false" nullable="true" comment="Recargo de Payway en moneda base"/>
+    </table>
+    <table name="sales_order" resource="sales">
+        <column xsi:type="decimal" name="csfm_payway_fee" scale="4" precision="20" unsigned="false" nullable="true" comment="Recargo de Payway"/>
+        <column xsi:type="decimal" name="base_csfm_payway_fee" scale="4" precision="20" unsigned="false" nullable="true" comment="Recargo de Payway en moneda base"/>
+    </table>
+    <table name="sales_invoice" resource="sales">
+        <column xsi:type="decimal" name="csfm_payway_fee" scale="4" precision="20" unsigned="false" nullable="true" comment="Recargo de Payway"/>
+        <column xsi:type="decimal" name="base_csfm_payway_fee" scale="4" precision="20" unsigned="false" nullable="true" comment="Recargo de Payway en moneda base"/>
+    </table>
+    <table name="sales_creditmemo" resource="sales">
+        <column xsi:type="decimal" name="csfm_payway_fee" scale="4" precision="20" unsigned="false" nullable="true" comment="Recargo de Payway"/>
+        <column xsi:type="decimal" name="base_csfm_payway_fee" scale="4" precision="20" unsigned="false" nullable="true" comment="Recargo de Payway en moneda base"/>
+    </table>
+</schema>
