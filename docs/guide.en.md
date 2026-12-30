@@ -2,7 +2,7 @@
 
 [Español](guia.es.md) · **English** · [Português](guia.pt-BR.md)
 
-Documented version: 0.1.1. Last updated: December 30, 2026.
+Documented version: 0.1.2. Last updated: December 30, 2026.
 
 ## 1. Summary
 
@@ -154,6 +154,8 @@ If someone releases the order with **Unhold** before the decision, the module re
 - "Refund Offline" records the refund in Magento but **does not return the money**.
 - An authorization is charged in full: if part of the order is invoiced with a charge, including through the API, the module refuses it.
 - If Payway does not confirm a refund, check the payment in its panel before repeating it.
+- If Payway rejects a refund or a void, Magento does not record it and shows the reason.
+- If Payway reports an amount different from the order's, a comment asks you to review it.
 - The payment block in the order shows the status, ID, receipt number, installments and the deadline to charge.
 
 ## 8. Security and privacy
@@ -164,6 +166,7 @@ If someone releases the order with **Unhold** before the decision, the module re
 - The ClearSale module stores the cardholder and DNI encrypted until it sends the order.
 - The `var/log/payway.log` file contains no personal data, card data or keys.
 - The server recalculates the surcharge and does not accept plans that are not in the settings.
+- Before charging, payment data that only this module may write is removed from the cart: nobody can present a purchase as already paid.
 - The form is on the store page, so the merchant still has PCI DSS obligations. Ask Payway which questionnaire applies.
 - Mention Payway and ClearSale in the privacy policy.
 
@@ -187,7 +190,7 @@ Tests from December 30, 2026, with PHP 8.5 and the Magento Open Source 2.4.9 cod
 | Area | Status |
 |---|---|
 | Magento compilation and XML files | Correct |
-| Charge, invoice, surcharge, authorization, void, refund, lost answers and ClearSale decision | 80 checks with the Magento classes and a simulated Payway, without a database |
+| Charge, invoice, surcharge, authorization, void, refund, lost answers and ClearSale decision | 89 checks with the Magento classes and a simulated Payway, without a database |
 | Both modules together: hold, decision, charge, void and failures in between | 69 simulated checks, made during an audit. They are not in the repository |
 | Form in Chromium with the Magento checkout files | Correct, with a simulated store and Payway. The number and code do not reach the store |
 | Charge in the real Payway test environment | **Not tested with this module.** It uses the same operations as [Payway for WooCommerce](https://github.com/Pablovildo/payway-woocommerce), which was tested there |

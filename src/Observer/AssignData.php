@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Csfm\Payway\Observer;
 
 use Csfm\Payway\Model\CheckoutCard;
+use Csfm\Payway\Model\Payments;
 use Magento\Framework\DataObject;
 use Magento\Framework\Event\Observer;
 use Magento\Framework\Event\ObserverInterface;
@@ -16,10 +17,12 @@ use Magento\Quote\Model\Quote\Payment;
 class AssignData implements ObserverInterface
 {
     private CheckoutCard $card;
+    private Payments $payments;
 
-    public function __construct(CheckoutCard $card)
+    public function __construct(CheckoutCard $card, Payments $payments)
     {
         $this->card = $card;
+        $this->payments = $payments;
     }
 
     public function execute(Observer $observer): void
@@ -29,6 +32,7 @@ class AssignData implements ObserverInterface
         if (!$payment instanceof Payment || !$input instanceof DataObject || !$payment->getQuote()) {
             return;
         }
+        $this->payments->clean($payment);
         $data = $input->getData(PaymentInterface::KEY_ADDITIONAL_DATA);
         $quote = $payment->getQuote();
         // Al elegir el medio de pago, Magento envía solo su código: el plan guardado sigue valiendo.

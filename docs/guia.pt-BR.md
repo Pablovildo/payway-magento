@@ -2,7 +2,7 @@
 
 [Español](guia.es.md) · [English](guide.en.md) · **Português**
 
-Versão documentada: 0.1.1. Última atualização: 30 de dezembro de 2026.
+Versão documentada: 0.1.2. Última atualização: 30 de dezembro de 2026.
 
 ## 1. Resumo
 
@@ -154,6 +154,8 @@ Se alguém liberar o pedido com **Unhold** antes da decisão, o módulo respeita
 - "Refund Offline" registra a devolução no Magento, mas **não devolve o dinheiro**.
 - Uma autorização é cobrada por inteiro: se uma parte for faturada com cobrança, também pela API, o módulo recusa.
 - Se a Payway não confirmar uma devolução, verifique o pagamento no painel dela antes de repetir.
+- Se a Payway recusar uma devolução ou uma anulação, o Magento não a registra e mostra o motivo.
+- Se a Payway informar um valor diferente do pedido, fica um comentário para revisá-lo.
 - O bloco do pagamento no pedido mostra estado, ID, comprovante, parcelas e a data limite para cobrar.
 
 ## 8. Segurança e privacidade
@@ -164,6 +166,7 @@ Se alguém liberar o pedido com **Unhold** antes da decisão, o módulo respeita
 - O módulo da ClearSale guarda titular e DNI criptografados até enviar o pedido.
 - O registro `var/log/payway.log` não contém dados pessoais, de cartão nem chaves.
 - O servidor recalcula o acréscimo e não aceita planos que não estejam nos ajustes.
+- Antes de cobrar, apagam-se do carrinho os dados de pagamento que só este módulo pode escrever: ninguém pode apresentar uma compra como já paga.
 - O formulário está na página da loja, então a loja continua tendo obrigações PCI DSS. Confirme com a Payway qual questionário se aplica.
 - Mencione a Payway e a ClearSale na política de privacidade.
 
@@ -187,7 +190,7 @@ Testes de 30 de dezembro de 2026 com PHP 8.5 e o código do Magento Open Source 
 | Área | Estado |
 |---|---|
 | Compilação do Magento e arquivos XML | Correta |
-| Cobrança, fatura, acréscimo, autorização, anulação, devolução, respostas perdidas e decisão da ClearSale | 80 verificações com as classes do Magento e uma Payway simulada, sem banco de dados |
+| Cobrança, fatura, acréscimo, autorização, anulação, devolução, respostas perdidas e decisão da ClearSale | 89 verificações com as classes do Magento e uma Payway simulada, sem banco de dados |
 | Os dois módulos juntos: retenção, decisão, cobrança, anulação e falhas intermediárias | 69 verificações simuladas, feitas durante uma auditoria. Não estão no repositório |
 | Formulário no Chromium com os arquivos do checkout do Magento | Correto, com a loja e a Payway simuladas. O número e o código não chegam à loja |
 | Cobrança no ambiente de testes real da Payway | **Não testado com este módulo.** Usa as mesmas operações que o [Payway para WooCommerce](https://github.com/Pablovildo/payway-woocommerce), que foi testado lá |

@@ -88,7 +88,7 @@ class Attempts
                 if (!$payment && time() - (int)$row['created'] < $wait) {
                     return false;
                 }
-                if ($payment && in_array($payment['status'] ?? '', ['approved', 'pre_approved'], true)) {
+                if ($payment && in_array($payment['status'] ?? '', ['approved', 'accredited', 'pre_approved'], true)) {
                     $this->api->refund((string)$row['mode'], (int)$row['store_id'], (string)$payment['id']);
                     $this->log->warning($reference, 'se devolvió porque la compra no terminó y no hay pedido.');
                 } elseif ($payment && !in_array($payment['status'] ?? '', ['rejected', 'annulled', 'refunded'], true)) {

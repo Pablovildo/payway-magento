@@ -917,6 +917,50 @@ check('Payway y el pedido no coinciden: no devuelve', [str_contains(failure(fn()
 World::$faults['query'] = ['down'];
 check('Payway no responde antes de devolver: no devuelve', [str_contains(failure(fn() => refund($order, 3000.0, false)), 'No se devolvió nada'), World::$payments['9002']['amount']], [true, 897655]);
 
+echo "Payway rechaza una operación\n";
+$refused = [402, ['id' => 1, 'status' => 'rejected', 'status_details' => ['error' => ['type' => 'invalid_transaction', 'reason' => ['id' => 25, 'description' => 'NO EXISTE ORIGINAL']]]]];
+reset_world();
+$order = buy(cart());
+World::$faults['refund'] = [$refused];
+check('devolución rechazada: no se registra y dice el motivo', [str_contains(failure(fn() => refund($order, 12100.0, true)), 'NO EXISTE ORIGINAL'), info($order, 'refunded_cents'), charged()], [true, 0, 1210000]);
+World::$faults['refund'] = [[200, ['id' => 1]]];
+check('respuesta sin estado: tampoco', [str_contains(failure(fn() => refund($order, 12100.0, true)), 'no confirmó'), info($order, 'refunded_cents')], [true, 0]);
+buy($quote = cart(), false);
+World::$faults['refund'] = [$refused];
+$om->get(PurchaseFailed::class)->execute(new Observer(['quote' => $quote]));
+check('cobro sin pedido: sigue anotado', [count(array_filter(World::$attempts, static fn($row) => $row['quote_id'] === $quote->getId())), World::$payments['9001']['status']], [1, 'approved']);
+World::$payments['9001']['status'] = 'accredited';
+World::$faults['refund'] = [[201, ['id' => 2, 'status' => 'approved']]];
+foreach (World::$attempts as &$row) { $row['created'] -= 700; }
+unset($row);
+$om->get(Attempts::class)->review();
+check('acreditado sin pedido: también se devuelve', [World::$attempts, end(World::$requests)['operation']], [[], 'refund']);
+reset_world(['payment_action' => 'authorize']);
+World::$twoSteps = true;
+$order = buy(cart());
+World::$faults['refund'] = [$refused];
+check('anulación rechazada: el pedido no se cancela', [str_contains(failure(fn() => $order->cancel()), 'no pudo anular'), $order->getState(), info($order, 'state')], [true, 'processing', 'authorized']);
+
+echo "Datos que no vienen de Payway\n";
+$forged = ['state' => 'captured', 'payment_id' => '1', 'cents' => 1210000, 'mode' => 'test', 'reference' => 'x'];
+reset_world();
+$quote = cart(array_diff_key(FORM, ['token' => 1]));
+$quote->testPayment->setAdditionalInformation($forged + $quote->testPayment->getAdditionalInformation());
+fill($quote, array_diff_key(FORM, ['token' => 1]));
+check('estado inventado antes de elegir Payway: se borra', array_keys($quote->testPayment->getAdditionalInformation()), ['card', 'plan']);
+$quote->testPayment->setAdditionalInformation($forged + $quote->testPayment->getAdditionalInformation());
+check('estado inventado en el carrito: no compra sin tarjeta', [failure(fn() => buy($quote)), count(World::$payments)], ['Faltan datos de la tarjeta. Complétalos y vuelve a intentar.', 0]);
+World::$faults['pay'] = [[201, ['id' => 5, 'status' => 'approved', 'amount' => 100]]];
+World::$payments['5'] = ['id' => 5, 'status' => 'approved', 'amount' => 100, 'site_transaction_id' => 'x'];
+$order = buy(cart());
+check('Payway informa otro importe: avisa', str_contains(notes($order), 'importe informado (1,00)'), true);
+reset_world();
+World::$faults = ['pay' => ['lost'], 'query' => ['down', 'down']];
+$order = buy(cart());
+World::$payments['9000']['status'] = 'accredited';
+$om->get(Orders::class)->confirmPending();
+check('acreditado también es cobrado', [fresh($order)->getState(), info(fresh($order), 'state')], ['processing', 'captured']);
+
 echo "Cuándo se ofrece\n";
 $available = static function (string $code = 'csfm_payway', string $currency = 'ARS'): bool {
     global $om;

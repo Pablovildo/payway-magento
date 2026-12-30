@@ -6,6 +6,7 @@ namespace Csfm\Payway\Model;
 use Csfm\Payway\Exception\ApiException;
 use Magento\Framework\Event\ManagerInterface;
 use Magento\Payment\Gateway\Command\CommandException;
+use Magento\Payment\Model\InfoInterface;
 use Magento\Sales\Model\Order;
 use Magento\Sales\Model\Order\Payment;
 use Magento\Sales\Model\Order\Payment\Transaction;
@@ -32,8 +33,19 @@ class Payments
     /** Tiempo sin encontrar un pago antes de darlo por no realizado. */
     private const NOT_FOUND_SECONDS = 1200;
 
+    /**
+     * Datos que solo escribe este módulo al cobrar. Otro medio de pago puede copiar en el carrito lo que
+     * envía el navegador: se borran antes de comprar para que nadie presente un pago como ya hecho.
+     */
+    private const OWN_KEYS = [
+        'state', 'payment_id', 'cents', 'refunded_cents', 'mode', 'reference', 'wants_capture', 'gave_up', 'authorized_at',
+        'ticket', 'authorization', 'payment_method_id', 'card_name', 'installments',
+        'bin', 'last_four_digits', 'cc_exp_month', 'cc_exp_year',
+    ];
+
     private const STATES = [
         'approved' => self::CAPTURED,
+        'accredited' => self::CAPTURED, // Aprobado y ya liquidado al comercio.
         'pre_approved' => self::AUTHORIZED,
         'rejected' => self::REJECTED,
         'annulled' => self::REJECTED,
@@ -67,6 +79,14 @@ class Payments
         $this->messages = $messages;
         $this->log = $log;
         $this->events = $events;
+    }
+
+    /** Deja un pago como nuevo, sin datos de cobro que pudieron llegar desde el navegador. */
+    public function clean(InfoInterface $payment): void
+    {
+        foreach (self::OWN_KEYS as $key) {
+            $payment->unsAdditionalInformation($key);
+        }
     }
 
     /** Autoriza sin cobrar. Si el comercio opera en un paso, Payway cobra igual y queda anotado. */
@@ -389,11 +409,11 @@ class Payments
         } catch (ApiException $e) {
             // Puede que un intento anterior haya cobrado sin que la tienda lo supiera.
             $result = $this->current($mode, $storeId, $id);
-            if (($result['status'] ?? '') !== 'approved' || (int)($result['amount'] ?? 0) !== $cents) {
+            if ($this->state($result) !== self::CAPTURED || (int)($result['amount'] ?? 0) !== $cents) {
                 throw $e;
             }
         }
-        if (($result['status'] ?? '') !== 'approved') {
+        if ($this->state($result) !== self::CAPTURED) {
             throw new ApiException($this->messages->detail($result), 402);
         }
         $payment->setAdditionalInformation('state', self::CAPTURED);
@@ -453,6 +473,12 @@ class Payments
         ];
         foreach ($values as $key => $value) {
             $payment->setAdditionalInformation($key, $value);
+        }
+        if (isset($result['amount']) && (int)$result['amount'] !== (int)$payment->getAdditionalInformation('cents')) {
+            $payment->getOrder()->addCommentToStatusHistory((string)__(
+                'Payway: ATENCIÓN, el importe informado (%1) no coincide con el del pedido. Revisa el pago en el panel de Payway.',
+                number_format((int)$result['amount'] / 100, 2, ',', '.')
+            ));
         }
         $payment->setCcLast4($payment->getAdditionalInformation('last_four_digits'));
         $payment->setCcType($payment->getAdditionalInformation('card_name'));
