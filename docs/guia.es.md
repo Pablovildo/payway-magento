@@ -2,7 +2,7 @@
 
 **Español** · [English](guide.en.md) · [Português](guia.pt-BR.md)
 
-Versión documentada: 0.1.2. Última actualización: 30 de diciembre de 2026.
+Versión documentada: 0.1.3. Última actualización: 31 de diciembre de 2026.
 
 ## 1. Resumen
 
@@ -48,7 +48,7 @@ El ajuste y la configuración de Payway deberían coincidir. Si no coinciden, el
 - Clave pública y clave privada de Payway para cada ambiente. Las entrega soporte@payway.com.ar.
 - El cron de Magento en funcionamiento.
 - El checkout de Magento con el tema Luma o uno derivado.
-- Para el análisis de fraude, el módulo de ClearSale 0.3.1 o posterior.
+- Para el análisis de fraude, el módulo de ClearSale 0.3.3 o posterior. Actualiza los dos módulos juntos.
 
 ## 4. Instalación
 
@@ -111,7 +111,7 @@ Cada plan se escribe `cuotas=código:coeficiente`. El código y el coeficiente s
 
 ## 6. Uso con ClearSale
 
-1. Instala [el módulo de ClearSale](https://github.com/Pablovildo/clearsale-magento), versión 0.3.1 o posterior. Reconoce este medio de pago sin configuración adicional.
+1. Instala [el módulo de ClearSale](https://github.com/Pablovildo/clearsale-magento), versión 0.3.3 o posterior. Reconoce este medio de pago sin configuración adicional.
 2. Desactiva su modo pasivo cuando quieras que las decisiones se apliquen. En modo pasivo, las autorizaciones se cobran o anulan a mano.
 
 | Decisión | Pago autorizado | Pago ya cobrado |
@@ -119,7 +119,7 @@ Cada plan se escribe `cuotas=código:coeficiente`. El código y el coeficiente s
 | Aprobado | Se cobra y se crea la factura | El pedido se libera |
 | Rechazado | Se anula y el pedido se cancela | El pedido queda retenido. **No se devuelve solo** |
 
-Si el cobro automático falla, el pedido queda con un comentario y hay que crear la factura a mano.
+Si el cobro o la anulación automáticos fallan, el pedido queda con un comentario. Cuando no se pudo guardar el resultado, se repite cada cinco minutos, hasta 12 veces; después, un comentario pide cobrar o anular a mano.
 
 Si alguien libera el pedido con **Unhold** antes de la decisión, el módulo respeta ese cambio y **no cobra ni anula la autorización**. Un comentario avisa que hay que hacerlo a mano antes de enviar el pedido.
 
@@ -150,7 +150,9 @@ Si alguien libera el pedido con **Unhold** antes de la decisión, el módulo res
 | Averiguar un pago sin confirmar | Se hace solo; el pedido está en "Payment Review" |
 
 - "Refund Offline" registra la devolución en Magento, pero **no devuelve el dinero**.
-- Una autorización se cobra completa: si se factura una parte con cobro, también desde la API, el módulo lo rechaza.
+- Cuando ClearSale aprueba y se cobra, se crea la factura y Magento la envía por correo si ese aviso está activado.
+- Si el módulo cancela un pedido, el cupón que usó vuelve a estar disponible.
+- Una autorización se cobra completa: si se factura una parte con cobro, también desde la API, el módulo lo rechaza. Lo mismo ocurre si Payway ya cobró porque el comercio opera en un paso: factura el pedido entero, o lo que falta facturar. Un pedido ya cobrado y facturado en parte no se puede cancelar.
 - Si Payway no confirma una devolución, revisa el pago en su panel antes de repetirla.
 - Si Payway rechaza una devolución o una anulación, Magento no la registra y muestra el motivo.
 - Si Payway informa un importe distinto al del pedido, queda un comentario para revisarlo.
@@ -161,7 +163,7 @@ Si alguien libera el pedido con **Unhold** antes de la decisión, el módulo res
 - El número completo y el código de seguridad nunca llegan a la tienda.
 - El token, el titular y el DNI se usan en memoria durante la compra. Este módulo no los guarda.
 - En el pedido quedan BIN, últimos 4 dígitos, vencimiento, marca, cuotas, cupón e IDs.
-- El módulo de ClearSale guarda titular y DNI cifrados hasta que envía el pedido.
+- El módulo de ClearSale guarda titular y DNI cifrados hasta que ClearSale lo acepta.
 - El registro `var/log/payway.log` no contiene datos personales, de tarjeta ni claves.
 - El servidor vuelve a calcular el recargo y no acepta planes que no estén en los ajustes.
 - Antes de cobrar se borran del carrito los datos de pago que solo puede escribir este módulo: nadie puede presentar una compra como ya pagada.
@@ -188,8 +190,9 @@ Pruebas del 30 de diciembre de 2026 con PHP 8.5 y el código de Magento Open Sou
 | Área | Estado |
 |---|---|
 | Compilación de Magento y archivos XML | Correcta |
-| Cobro, factura, recargo, autorización, anulación, devolución, respuestas perdidas y decisión de ClearSale | 89 comprobaciones con las clases de Magento y un Payway simulado, sin base de datos |
+| Cobro, factura, recargo, autorización, anulación, devolución, respuestas perdidas y decisión de ClearSale | 100 comprobaciones con las clases de Magento y un Payway simulado, sin base de datos |
 | Los dos módulos juntos: retención, decisión, cobro, anulación y fallas intermedias | 69 comprobaciones simuladas, hechas durante una auditoría. No están en el repositorio |
+| Los dos módulos juntos, al azar | Unas 50.000 compras simuladas con cortes, respuestas perdidas y errores en puntos al azar. Sin cobros perdidos ni dobles con la versión final. No están en el repositorio |
 | Formulario en Chromium con los archivos del checkout de Magento | Correcto, con la tienda y Payway simulados. El número y el código no llegan a la tienda |
 | Cobro en el ambiente de pruebas real de Payway | **Sin probar con este módulo.** Usa las mismas operaciones que [Payway para WooCommerce](https://github.com/Pablovildo/payway-woocommerce), que sí se probó ahí |
 | Tienda Adobe Commerce instalada: base de datos, checkout completo, panel y cron | **Sin probar** |

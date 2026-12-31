@@ -59,6 +59,12 @@
         <plugin name="csfm_payway_fee" type="Csfm\Payway\Plugin\ShowFee"/>
     </type>
 
+    <type name="Csfm\Payway\Model\Orders">
+        <arguments>
+            <argument name="sender" xsi:type="object">Magento\Sales\Model\Order\Email\Sender\InvoiceSender\Proxy</argument>
+        </arguments>
+    </type>
+
     <!-- Registro propio -->
     <virtualType name="CsfmPaywayLogHandler" type="Magento\Framework\Logger\Handler\Base">
         <arguments>

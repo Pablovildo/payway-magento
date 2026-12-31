@@ -4,7 +4,7 @@
 
 Módulo para Adobe Commerce 2.4.9 (Magento) y PHP 8.5 que cobra con tarjeta en Argentina con Payway (ex Decidir). Entrega a [Antifraude ClearSale para Adobe Commerce](https://github.com/Pablovildo/clearsale-magento) todos los datos que necesita el análisis de fraude. Es un proyecto independiente, no un producto oficial de Payway, ClearSale ni Adobe.
 
-**Estado: 0.1.2, en desarrollo.** Compila y pasa sus pruebas con PHP 8.5 y Magento Open Source 2.4.9, la base de Adobe Commerce, con Payway simulado. Falta probarlo en una tienda instalada y con las claves del comercio: no usar en producción.
+**Estado: 0.1.3, en desarrollo.** Compila y pasa sus pruebas con PHP 8.5 y Magento Open Source 2.4.9, la base de Adobe Commerce, con Payway simulado. Falta probarlo en una tienda instalada y con las claves del comercio: no usar en producción.
 
 ## Qué hace
 

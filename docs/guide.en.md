@@ -2,7 +2,7 @@
 
 [Español](guia.es.md) · **English** · [Português](guia.pt-BR.md)
 
-Documented version: 0.1.2. Last updated: December 30, 2026.
+Documented version: 0.1.3. Last updated: December 31, 2026.
 
 ## 1. Summary
 
@@ -50,7 +50,7 @@ The setting and the Payway configuration should match. If they do not, the modul
 - A Payway public key and private key for each environment. soporte@payway.com.ar provides them.
 - A working Magento cron.
 - The Magento checkout with the Luma theme or one derived from it.
-- For fraud analysis, version 0.3.1 or later of the ClearSale module.
+- For fraud analysis, version 0.3.3 or later of the ClearSale module. Update both modules together.
 
 ## 4. Installation
 
@@ -113,7 +113,7 @@ Each plan is written as `installments=code:rate`. The code and the rate are opti
 
 ## 6. Use with ClearSale
 
-1. Install [the ClearSale module](https://github.com/Pablovildo/clearsale-magento), version 0.3.1 or later. It recognizes this payment method with no extra configuration.
+1. Install [the ClearSale module](https://github.com/Pablovildo/clearsale-magento), version 0.3.3 or later. It recognizes this payment method with no extra configuration.
 2. Turn off its passive mode when you want decisions to be applied. In passive mode, authorizations are charged or voided by hand.
 
 | Decision | Authorized payment | Payment already charged |
@@ -121,7 +121,7 @@ Each plan is written as `installments=code:rate`. The code and the rate are opti
 | Approved | The card is charged and the invoice is created | The order is released |
 | Rejected | The authorization is voided and the order is canceled | The order stays on hold. **It is not refunded automatically** |
 
-If the automatic charge fails, the order gets a comment and the invoice has to be created by hand.
+If the automatic charge or void fails, the order gets a comment. When the result could not be saved, it is repeated every five minutes, up to 12 times; after that, a comment asks you to charge or void by hand.
 
 If someone releases the order with **Unhold** before the decision, the module respects that change and **does not charge or void the authorization**. A comment says it must be done by hand before shipping the order.
 
@@ -152,7 +152,9 @@ If someone releases the order with **Unhold** before the decision, the module re
 | Check an unconfirmed payment | Automatic; the order is in "Payment Review" |
 
 - "Refund Offline" records the refund in Magento but **does not return the money**.
-- An authorization is charged in full: if part of the order is invoiced with a charge, including through the API, the module refuses it.
+- When ClearSale approves and the card is charged, the invoice is created and Magento emails it if that email is enabled.
+- If the module cancels an order, the coupon it used becomes available again.
+- An authorization is charged in full: if part of the order is invoiced with a charge, including through the API, the module refuses it. The same applies if Payway already charged because the merchant works in one step: invoice the whole order, or whatever is left to invoice. An order that was charged and partly invoiced cannot be canceled.
 - If Payway does not confirm a refund, check the payment in its panel before repeating it.
 - If Payway rejects a refund or a void, Magento does not record it and shows the reason.
 - If Payway reports an amount different from the order's, a comment asks you to review it.
@@ -163,7 +165,7 @@ If someone releases the order with **Unhold** before the decision, the module re
 - The full number and the security code never reach the store.
 - The token, the cardholder and the DNI are used in memory during the purchase. This module does not store them.
 - The order keeps the BIN, last 4 digits, expiration date, brand, installments, receipt number and IDs.
-- The ClearSale module stores the cardholder and DNI encrypted until it sends the order.
+- The ClearSale module stores the cardholder and DNI encrypted until ClearSale accepts the order.
 - The `var/log/payway.log` file contains no personal data, card data or keys.
 - The server recalculates the surcharge and does not accept plans that are not in the settings.
 - Before charging, payment data that only this module may write is removed from the cart: nobody can present a purchase as already paid.
@@ -190,8 +192,9 @@ Tests from December 30, 2026, with PHP 8.5 and the Magento Open Source 2.4.9 cod
 | Area | Status |
 |---|---|
 | Magento compilation and XML files | Correct |
-| Charge, invoice, surcharge, authorization, void, refund, lost answers and ClearSale decision | 89 checks with the Magento classes and a simulated Payway, without a database |
+| Charge, invoice, surcharge, authorization, void, refund, lost answers and ClearSale decision | 100 checks with the Magento classes and a simulated Payway, without a database |
 | Both modules together: hold, decision, charge, void and failures in between | 69 simulated checks, made during an audit. They are not in the repository |
+| Both modules together, at random | About 50,000 simulated purchases with interruptions, lost answers and errors at random points. No lost or double charges with the final version. They are not in the repository |
 | Form in Chromium with the Magento checkout files | Correct, with a simulated store and Payway. The number and code do not reach the store |
 | Charge in the real Payway test environment | **Not tested with this module.** It uses the same operations as [Payway for WooCommerce](https://github.com/Pablovildo/payway-woocommerce), which was tested there |
 | Installed Adobe Commerce store: database, full checkout, admin and cron | **Not tested** |

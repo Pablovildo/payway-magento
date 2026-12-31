@@ -3,16 +3,17 @@ declare(strict_types=1);
 
 namespace Csfm\Payway\Model;
 
+use Csfm\Payway\Observer\ReturnCoupon;
 use Magento\Framework\DB\TransactionFactory;
 use Magento\Framework\Event\ManagerInterface;
 use Magento\Framework\Lock\LockManagerInterface;
 use Magento\Sales\Model\Order;
+use Magento\Sales\Model\Order\Email\Sender\InvoiceSender;
 use Magento\Sales\Model\Order\Invoice;
 use Magento\Sales\Model\OrderFactory;
 use Magento\Sales\Model\ResourceModel\Order as OrderResource;
 use Magento\Sales\Model\ResourceModel\Order\CollectionFactory;
 use Magento\Sales\Model\Service\InvoiceService;
-use Magento\SalesRule\Model\Coupon\UpdateCouponUsages;
 
 /**
  * Cambios automáticos en pedidos: confirmar pagos pendientes y aplicar la decisión de ClearSale.
@@ -38,7 +39,7 @@ class Orders
     private InvoiceService $invoices;
     private TransactionFactory $transactionFactory;
     private LockManagerInterface $locks;
-    private UpdateCouponUsages $coupons;
+    private InvoiceSender $sender;
     private ManagerInterface $events;
     private Log $log;
 
@@ -49,7 +50,7 @@ class Orders
         InvoiceService $invoices,
         TransactionFactory $transactionFactory,
         LockManagerInterface $locks,
-        UpdateCouponUsages $coupons,
+        InvoiceSender $sender,
         ManagerInterface $events,
         Log $log
     ) {
@@ -59,7 +60,7 @@ class Orders
         $this->invoices = $invoices;
         $this->transactionFactory = $transactionFactory;
         $this->locks = $locks;
-        $this->coupons = $coupons;
+        $this->sender = $sender;
         $this->events = $events;
         $this->log = $log;
     }
@@ -80,7 +81,6 @@ class Orders
                 $payment->update(true);
                 if ($payment->getIsTransactionApproved() || $payment->getIsTransactionDenied()) {
                     $this->orderResource->save($order);
-                    $this->returnCoupon($order);
                     $confirmed = $payment->getIsTransactionApproved() ? $order : null;
                 } elseif (time() - (int)strtotime($order->getCreatedAt() . ' UTC') > self::MAX_SECONDS) {
                     $this->giveUp((int)$order->getId());
@@ -93,10 +93,15 @@ class Orders
         }
     }
 
-    /** Cobra o anula una autorización. Un pago ya cobrado al comprar no se devuelve solo. */
+    /**
+     * Cobra o anula una autorización. Un pago ya cobrado al comprar no se devuelve solo.
+     *
+     * @throws \RuntimeException Si no se pudo aplicar ni avisar en el pedido: ClearSale repite el aviso
+     */
     public function decide(int $orderId, bool $isApproved): void
     {
-        $this->change($orderId, function (Order $order) use ($isApproved): void {
+        $isNoted = false;
+        $isDone = $this->change($orderId, function (Order $order) use ($isApproved, &$isNoted): void {
             if ($order->getPayment()->getAdditionalInformation('state') !== Payments::AUTHORIZED) {
                 return;
             }
@@ -108,9 +113,13 @@ class Orders
                     ? __('Payway: no se pudo cobrar tras la aprobación de ClearSale. Crea la factura a mano. %1', $e->getMessage())
                     : __('Payway: no se pudo anular tras el rechazo de ClearSale. Cancela el pedido a mano. %1', $e->getMessage())));
                 $this->orderResource->save($fresh);
+                $isNoted = true;
                 throw $e;
             }
         }, self::LOCK_SECONDS);
+        if (!$isDone && !$isNoted) {
+            throw new \RuntimeException('Payway: la decisión no se pudo aplicar.');
+        }
     }
 
     /** Deja de consultar un pago y lo avisa una sola vez. */
@@ -125,20 +134,6 @@ class Orders
         $this->orderResource->save($order);
     }
 
-    /** Magento devuelve el uso del cupón solo cuando se cancela desde el panel. */
-    private function returnCoupon(Order $order): void
-    {
-        if ($order->getState() !== Order::STATE_CANCELED) {
-            return;
-        }
-        try {
-            $this->coupons->execute($order, false);
-        } catch (\Exception $e) {
-            // El pedido ya está cancelado: no se deshace por esto.
-            $this->log->error('del pedido ' . $order->getId(), 'cupón. ' . $e->getMessage());
-        }
-    }
-
     private function invoice(Order $order): void
     {
         if (!$order->canInvoice()) {
@@ -148,6 +143,12 @@ class Orders
         $invoice->setRequestedCaptureCase(Invoice::CAPTURE_ONLINE);
         $invoice->register();
         $this->transactionFactory->create()->addObject($invoice)->addObject($order)->save();
+        try {
+            $this->sender->send($invoice); // Magento solo lo envía si ese correo está activado.
+        } catch (\Throwable $e) {
+            // Ya se cobró: un problema con el correo no lo deshace.
+            $this->log->error('del pedido ' . $order->getId(), 'correo de la factura. ' . $e->getMessage());
+        }
     }
 
     private function cancel(Order $order): void
@@ -157,21 +158,23 @@ class Orders
         }
         if ($order->canCancel()) {
             $order->cancel();
+            $order->setData(ReturnCoupon::FLAG, true);
             $this->orderResource->save($order);
-            $this->returnCoupon($order);
         }
     }
 
-    /** Un solo proceso por pedido, con los datos leídos después de tomar el bloqueo. */
-    private function change(int $orderId, callable $task, int $wait = 0): void
+    /**
+     * Un solo proceso por pedido, con los datos leídos después de tomar el bloqueo.
+     *
+     * @return bool false si otro proceso usa el pedido o la tarea falló
+     */
+    private function change(int $orderId, callable $task, int $wait = 0): bool
     {
         $name = 'csfm_payway_' . $orderId;
         if (!$this->locks->lock($name, $wait)) {
-            if ($wait) {
-                $this->log->error("del pedido $orderId", 'está en uso: la decisión de ClearSale no se aplicó.');
-            }
-            return;
+            return false;
         }
+        $level = $this->orderResource->getConnection()->getTransactionLevel();
         try {
             $order = $this->load($orderId);
             if ($order->getId()) {
@@ -179,10 +182,15 @@ class Orders
             }
         } catch (\Throwable $e) {
             // Un pedido con problemas no frena a los demás.
+            while ($this->orderResource->getConnection()->getTransactionLevel() > $level) {
+                $this->orderResource->rollBack(); // Magento la deja abierta si otra extensión lanza un Error.
+            }
             $this->log->error("del pedido $orderId", $e->getMessage());
+            return false;
         } finally {
             $this->locks->unlock($name);
         }
+        return true;
     }
 
     /** Siempre desde la base: el repositorio de Magento devuelve copias en memoria. */

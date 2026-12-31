@@ -57,6 +57,7 @@ final class World
     public static array $requests = [];
     public static array $faults = [];
     public static bool $twoSteps = false;
+    public static bool $breakSave = false;
     public static bool $down = false;
 }
 
@@ -202,8 +203,16 @@ class MemoryDatabase extends \Magento\Framework\App\ResourceConnection
 class MemoryOrders extends \Magento\Sales\Model\ResourceModel\Order
 {
     public function __construct() {}
+    public function getConnection() { return new class { public function getTransactionLevel() { return 0; } }; }
     public function getIdFieldName() { return 'entity_id'; }
-    public function save(\Magento\Framework\Model\AbstractModel $order) { $order->store(); return $this; }
+    public function save(\Magento\Framework\Model\AbstractModel $order)
+    {
+        if (World::$breakSave) {
+            throw new \RuntimeException('base de datos caída');
+        }
+        $order->store();
+        return $this;
+    }
     public function load(\Magento\Framework\Model\AbstractModel $order, $value, $field = null)
     {
         foreach (World::$orders as $saved) {
@@ -386,6 +395,7 @@ class TestOrder extends Order
             $invoice->setId($invoice->getId() ?: 700 + $position);
         }
         World::$orders[$this->getId()] = $this;
+        $GLOBALS['om']->get(\Csfm\Payway\Observer\ReturnCoupon::class)->execute(new Observer(['order' => $this]));
     }
     public function getAllItems() { return $this->getData('test_items'); }
     public function getItems() { return $this->getData('test_items'); }
@@ -428,6 +438,13 @@ class RecordedCoupons extends \Magento\SalesRule\Model\Coupon\UpdateCouponUsages
         self::$returned[] = [(int)$subject->getId(), $increment];
         return $subject;
     }
+}
+
+class RecordedEmails extends Order\Email\Sender\InvoiceSender
+{
+    public static array $sent = [];
+    public function __construct() {}
+    public function send(Order\Invoice $invoice, $forceSyncMode = false) { self::$sent[] = (float)$invoice->getGrandTotal(); return true; }
 }
 
 /** Bloque del pago sin plantilla. */
@@ -549,6 +566,7 @@ $om->configure(['preferences' => [
     \Magento\LoginAsCustomerApi\Api\GetLoggedAsCustomerAdminIdInterface::class => NoLoginAsCustomer::class,
     LockManagerInterface::class => MemoryLocks::class,
     \Magento\SalesRule\Model\Coupon\UpdateCouponUsages::class => RecordedCoupons::class,
+    Order\Email\Sender\InvoiceSender::class => RecordedEmails::class,
     \Magento\Framework\Encryption\EncryptorInterface::class => PlainEncryptor::class,
     \Magento\Store\Model\StoreManagerInterface::class => OneStore::class,
     \Magento\Framework\Event\ManagerInterface::class => RecordedEvents::class,
@@ -794,6 +812,24 @@ $om->get(Orders::class)->confirmPending();
 $om->get(Orders::class)->confirmPending();
 check('tres días sin respuesta: avisa una vez y deja de consultar', [fresh($order)->getState(), substr_count(notes(fresh($order)), 'Get Payment Update'), count(World::$faults['query'])], ['payment_review', 1, 2]);
 
+reset_world();
+World::$twoSteps = true;
+World::$faults = ['pay' => ['lost'], 'query' => ['down', 'down'], 'capture' => ['down', [402, ['id' => 1, 'status' => 'rejected']]]];
+$order = buy(cart());
+$om->get(Orders::class)->confirmPending();
+check('autorizado tarde y sin respuesta al cobrar: sigue en revisión', [fresh($order)->getState(), World::$payments['9000']['status']], ['payment_review', 'pre_approved']);
+World::$faults['refund'] = ['down'];
+$om->get(Orders::class)->confirmPending();
+check('Payway no lo quiere cobrar ni responde al anular: se repite', [fresh($order)->getState(), info(fresh($order), 'state')], ['payment_review', 'pending']);
+World::$faults['capture'] = [[402, ['id' => 1, 'status' => 'rejected']]];
+$om->get(Orders::class)->confirmPending();
+check('después lo anula y cancela el pedido', [fresh($order)->getState(), World::$payments['9000']['status'], str_contains(notes(fresh($order)), 'no se cobró')], ['canceled', 'annulled', true]);
+reset_world(['payment_action' => 'authorize']);
+World::$faults = ['pay' => ['lost'], 'query' => ['down', 'down']];
+$order = buy(cart());
+$om->get(Orders::class)->confirmPending();
+check('cobrado en un paso y confirmado tarde: también avisa', [info(fresh($order), 'state'), str_contains(notes(fresh($order)), 'no vuelve a cobrar')], ['captured', true]);
+
 echo "Compras que no terminan\n";
 reset_world();
 $quote = cart();
@@ -839,6 +875,31 @@ $decide($order, true);
 $order = fresh($order);
 check('ClearSale aprueba: se cobra con recargo', [info($order, 'state'), World::$payments['9000']['status'], count($order->testInvoices), (float)$order->getBaseTotalPaid()], ['captured', 'approved', 1, 13915.0]);
 $decide($order, false);
+check('y se envía el correo de la factura', RecordedEmails::$sent, [13915.0]);
+$busy = buy(cart());
+World::$locks = ['csfm_payway_' . $busy->getId() => true];
+$error = '';
+try {
+    $decide($busy, true);
+} catch (\RuntimeException $e) {
+    $error = $e->getMessage();
+}
+World::$locks = [];
+$broken = buy(cart());
+World::$breakSave = true;
+$failed = false;
+try {
+    $decide($broken, false);
+} catch (\RuntimeException $e) {
+    $failed = true;
+}
+World::$breakSave = false;
+check('la base falla al anular: lo informa para que se repita', [$failed, info(fresh($broken), 'state')], [true, 'authorized']);
+$decide($broken, false);
+check('y al repetir termina', [info(fresh($broken), 'state'), fresh($broken)->getState()], ['voided', 'canceled']);
+unset(World::$payments[(string)info($broken, 'payment_id')]);
+check('pedido en uso: lo informa para que se repita', [$error, info(fresh($busy), 'state')], ['Payway: la decisión no se pudo aplicar.', 'authorized']);
+unset(World::$payments[(string)info($busy, 'payment_id')]);
 check('un rechazo posterior no devuelve lo cobrado', [charged(), fresh($order)->getState()], [1391500, 'processing']);
 
 $order = buy(cart());
@@ -885,7 +946,12 @@ $order = buy(cart());
 check('Payway cobró al autorizar: queda avisado', [info($order, 'state'), str_contains(notes($order), 'no vuelve a cobrar')], ['captured', true]);
 $order->getPayment()->capture(null);
 check('facturar no cobra otra vez', [array_count_values(operations())['pay'], in_array('capture', operations(), true), charged()], [1, false, 1210000]);
+check('facturar una parte: se rechaza', failure(fn() => $order->getPayment()->getMethodInstance()->capture($order->getPayment(), 6050.0)), 'Payway cobra la autorización completa. Factura el pedido entero.');
 $order = buy(cart());
+$order->setBaseTotalInvoiced(6050.0);
+check('facturar lo que falta: se acepta', failure(fn() => $order->getPayment()->getMethodInstance()->capture($order->getPayment(), 6050.0)), '');
+check('cancelar el resto de un pedido facturado en parte no devuelve todo', [str_contains(failure(fn() => $order->getPayment()->getMethodInstance()->cancel($order->getPayment())), 'nota de crédito'), World::$payments['9001']['status']], [true, 'approved']);
+$order->setBaseTotalInvoiced(0);
 $order->cancel();
 check('cancelar sin facturar devuelve el dinero', World::$payments['9001']['status'], 'refunded');
 reset_world();

@@ -2,7 +2,7 @@
     "name": "pablovildo/payway-magento",
     "description": "Payway Argentina para Adobe Commerce 2.4.9, con los datos de tarjeta que necesita ClearSale",
     "type": "magento2-module",
-    "version": "0.1.2",
+    "version": "0.1.3",
     "license": "GPL-2.0-or-later",
     "require": {
         "php": "~8.4.0||~8.5.0",

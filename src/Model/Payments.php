@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Csfm\Payway\Model;
 
 use Csfm\Payway\Exception\ApiException;
+use Csfm\Payway\Observer\ReturnCoupon;
 use Magento\Framework\Event\ManagerInterface;
 use Magento\Payment\Gateway\Command\CommandException;
 use Magento\Payment\Model\InfoInterface;
@@ -104,15 +105,19 @@ class Payments
             $this->charge($payment, $amount, true);
             return;
         }
-        if ($state === self::CAPTURED) {
-            return; // El comercio opera en un paso: el dinero ya se cobró al comprar.
-        }
-        if ($state !== self::AUTHORIZED) {
+        if (!in_array($state, [self::AUTHORIZED, self::CAPTURED], true)) {
             throw new CommandException(__('Este pago no tiene una autorización para cobrar.'));
         }
-        if ($this->cents($amount) !== (int)$payment->getAdditionalInformation('cents')) {
+        $total = (int)$payment->getAdditionalInformation('cents');
+        // Ya cobrado: también vale lo que falta facturar, si una parte se facturó antes sin cobro en línea.
+        $isRest = $state === self::CAPTURED
+            && $this->cents($amount) === $total - $this->cents((float)$payment->getOrder()->getBaseTotalInvoiced());
+        if ($this->cents($amount) !== $total && !$isRest) {
             // Payway captura una sola vez: el resto quedaría sin cobrar.
             throw new CommandException(__('Payway cobra la autorización completa. Factura el pedido entero.'));
+        }
+        if ($state === self::CAPTURED) {
+            return; // El comercio opera en un paso: el dinero ya se cobró al comprar.
         }
         try {
             $this->captureAuthorized($payment, $this->cents($amount));
@@ -128,6 +133,10 @@ class Payments
         $state = $payment->getAdditionalInformation('state');
         if (!in_array($state, [self::AUTHORIZED, self::CAPTURED], true)) {
             throw new CommandException(__('Este pago no tiene una autorización para anular.'));
+        }
+        if ($state === self::CAPTURED && (float)$payment->getOrder()->getBaseTotalInvoiced() > 0) {
+            // Anular devuelve todo, también lo que ya se facturó.
+            throw new CommandException(__('Payway ya cobró este pedido y una parte está facturada. Factura el resto y devuélvelo con una nota de crédito.'));
         }
         try {
             $this->reverse($payment);
@@ -229,10 +238,35 @@ class Payments
             } catch (ApiException $e) {
                 $this->log->error($reference, 'captura. ' . $e->getMessage());
                 $payment->setAdditionalInformation('state', self::PENDING);
+                if (!$e->isUncertain()) {
+                    $this->giveBack($payment, $reference);
+                }
                 return;
             }
         }
+        if ($state === self::CAPTURED && !$payment->getAdditionalInformation('wants_capture')) {
+            $this->warnCaptured($payment);
+        }
         $payment->setIsTransactionApproved(true);
+    }
+
+    /** Payway no quiso cobrar una autorización que llegó tarde: la libera y da la compra por no pagada. */
+    private function giveBack(Payment $payment, string $reference): void
+    {
+        try {
+            $this->reverse($payment);
+        } catch (ApiException $e) {
+            $this->log->error($reference, 'anulación. ' . $e->getMessage()); // Sigue pendiente: se repite.
+            return;
+        }
+        $this->deny($payment, (string)__('Payway: autorizó el pago, pero no lo pudo cobrar. Se anuló y no se cobró.'));
+    }
+
+    private function warnCaptured(Payment $payment): void
+    {
+        $payment->getOrder()->addCommentToStatusHistory((string)__(
+            'Payway ya cobró este pago porque el comercio opera en un paso. Crear la factura no vuelve a cobrar.'
+        ));
     }
 
     /** Último día para cobrar una autorización. */
@@ -308,9 +342,7 @@ class Payments
         $payment->setTransactionId((string)$result['id']);
         $this->verifyCard($payment, $quoteId);
         if ($state === self::CAPTURED && !$wantsCapture) {
-            $order->addCommentToStatusHistory((string)__(
-                'Payway ya cobró este pago porque el comercio opera en un paso. Crear la factura no vuelve a cobrar.'
-            ));
+            $this->warnCaptured($payment);
         }
     }
 
@@ -532,6 +564,7 @@ class Payments
     {
         $payment->setAdditionalInformation('state', self::REJECTED);
         $payment->setIsTransactionDenied(true);
+        $payment->getOrder()->setData(ReturnCoupon::FLAG, true);
         $payment->getOrder()->addCommentToStatusHistory($comment);
         $this->log->warning($this->reference($payment), $comment);
     }
